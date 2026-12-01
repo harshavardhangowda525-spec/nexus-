@@ -40,7 +40,9 @@ describe('passwords', () => {
 describe('ProjectFiles path confinement', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-ws-'));
   const files = new ProjectFiles(path.join(dir, 'proj'));
-  it('writes and reads inside the project', () => {
+  it('writes and reads inside the project, including at its top level', () => {
+    files.write('report.md', '# Report');
+    expect(files.read('report.md').content.toString()).toBe('# Report');
     files.write('site/index.html', '<h1>hi</h1>');
     expect(files.read('site/index.html').content.toString()).toBe('<h1>hi</h1>');
     expect(files.list().map((f) => f.path)).toContain('site/index.html');

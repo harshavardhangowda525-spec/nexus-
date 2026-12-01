@@ -21,7 +21,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     defaultMissionBudgetUsd: num(env.NEXUS_DEFAULT_BUDGET_USD, 5),
     queuePrefix: env.NEXUS_QUEUE_PREFIX || 'nexus',
     sandbox: {
-      execImage: env.SANDBOX_EXEC_IMAGE || 'mirror.gcr.io/library/node:22-bookworm-slim',
+      execImage: env.SANDBOX_EXEC_IMAGE || 'mcr.microsoft.com/playwright:v1.49.1-noble',
       browserImage: env.SANDBOX_BROWSER_IMAGE || 'mcr.microsoft.com/playwright:v1.49.1-noble',
       memory: env.SANDBOX_MEMORY || '1g',
       cpus: env.SANDBOX_CPUS || '1',
