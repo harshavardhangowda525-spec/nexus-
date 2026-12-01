@@ -39,14 +39,10 @@ scripts/        sandbox setup, scripted mock model (dev/test only), test DB rese
 
 ## Run it locally
 
-Requirements: Node 22+, Docker, Postgres 16 and Redis 7 (the included `docker-compose.yml` provides both).
+Requirements: Node 22+, and Docker for the agent computers (or E2B, below). Postgres and Redis can be local or hosted.
 
 ```bash
 npm install
-```
-
-```bash
-docker compose up -d
 ```
 
 ```bash
@@ -57,7 +53,7 @@ npm run sandbox:setup
 cp .env.example .env
 ```
 
-Put a key in `NEXUS_MASTER_KEY` (`openssl rand -base64 32`), then:
+Fill in `.env`: at minimum `DATABASE_URL` and `NEXUS_MASTER_KEY` (`openssl rand -base64 32`). Then:
 
 ```bash
 npm run migrate
@@ -67,11 +63,43 @@ npm run migrate
 npm run dev
 ```
 
-Open http://localhost:3000, create the owner account, then go to **Workforce**: add a model connection (Anthropic, OpenAI-compatible, Gemini or Ollama), press **Test**, and assign a model to each agent. Agents without a model stay offline and say so.
+Open http://localhost:3000, create the owner account, then go to **Workforce**: add a model connection, press **Test**, and assign a model to each agent. Agents without a model stay offline and say so.
 
-### Using Neon for Postgres
+### Database: Supabase, Neon or local
 
-Set `DATABASE_URL` to your Neon connection string with `sslmode=require`. Run `npm run migrate` against the direct (non-pooled) URL; the pooled URL is fine for the app. No extensions are needed.
+- **Supabase**: set `DATABASE_URL` to the Supabase Postgres URL with `sslmode=require` (SSL is handled automatically). Run `npm run migrate` with the direct URL (port 5432); the pooled URL (port 6543) is fine for the app.
+- **Neon**: the same, with the Neon connection string; migrate with the direct (non-pooled) URL.
+- **Local**: `docker compose --profile local-db up -d postgres`, then `DATABASE_URL=postgres://nexus:nexus@127.0.0.1:5432/nexus`.
+
+**Supabase Auth (optional)**: set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` to sign people in through Supabase. NEXUS still keeps its own workspace memberships, roles and httpOnly session cookies. Leave them empty to use the built-in accounts.
+
+### Redis (optional for one machine)
+
+BullMQ and live fan-out use Redis (`REDIS_URL`, local or Upstash). If Redis is not reachable, or `REDIS_URL=memory`, NEXUS runs the queue and events in memory inside the API process. That suits a single machine; use Redis for separate workers or durable queues.
+
+### Agent computers: Docker or E2B
+
+By default FORGE's computer is a local Docker container (`npm run sandbox:setup` pulls the image). To run it in E2B cloud sandboxes instead, set `SANDBOX_PROVIDER=e2b` and `E2B_API_KEY`; NEXUS also falls back to E2B automatically when Docker is unavailable and a key is set. SCOUT's browser always runs in Docker behind the egress gateway.
+
+### Model providers
+
+| Connection | Base URL | Example model |
+|---|---|---|
+| Anthropic | default | `claude-opus-5-5` |
+| OpenAI-compatible: OpenAI | `https://api.openai.com/v1` | your model id |
+| OpenAI-compatible: Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
+| Google Gemini | default | `gemini-2.5-pro` |
+| Ollama | `http://127.0.0.1:11434/v1` | any installed model |
+
+For Ollama and OpenAI-compatible connections, Workforce lists the models the provider reports. Groq requests honour its rate-limit `Retry-After` and keep older tool output compact to stay inside token-per-minute limits.
+
+### Open it on your phone
+
+`HOST=0.0.0.0` and the web dev server listen on your network. Add your computer's LAN (or Tailscale) address to `WEB_ORIGIN`, for example `http://192.168.1.20:3000`, restart, and open that address on your phone. The live socket connects to the same host on port 4000 automatically (`NEXT_PUBLIC_WS_ORIGIN` or `NEXT_PUBLIC_WS_URL` override it).
+
+### Docker Compose
+
+`docker-compose.yml` runs Redis, the API, a separate worker and the web app from this folder (add `--profile local-db` for Postgres). Build the web app first with `npm run build`. The API and worker mount the Docker socket, which is root-equivalent access to the host: run the stack only on a machine you control.
 
 ### Trying it without an API key
 
@@ -90,6 +118,7 @@ The integration and UI tests need Docker, the sandbox images and a `nexus_test` 
 ## Known limits
 
 - No email, CRM or invoicing transports yet: approved actions are stored in the outbox, not delivered.
-- The API needs the Docker socket to create agent computers. Run it on a machine you control, or move sandbox control to a separate service.
-- The live socket connects to the API port directly in development (`NEXT_PUBLIC_API_PORT`). In production, serve the API and web app from one origin and set `NEXT_PUBLIC_WS_URL`.
+- The API needs the Docker socket to create agent computers (or E2B for FORGE). Run it on a machine you control, or move sandbox control to a separate service.
+- The live socket connects to the API port directly (port 4000 on the same host). In production, serve both from one origin and set `NEXT_PUBLIC_WS_URL`.
+- In-memory mode (no Redis) is single-process: queued work is lost if the process stops.
 - Real-model behaviour has been verified against each provider's API format, not against live paid models. Connect a key and use **Test** in Workforce to confirm yours.

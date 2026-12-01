@@ -1,55 +1,106 @@
-# Local infrastructure for NEXUS.
-#   docker compose up -d                 -> Postgres + Redis for `npm run dev`
-#   docker compose --profile app up -d   -> also runs the API/worker and web app in containers
+# NEXUS Docker Compose stack
 #
-# The API controls Docker to create agent computers, so in the "app" profile it gets the
-# host's Docker socket (root-equivalent access: run it only on a machine you control) and
-# host networking (the egress gateway must listen on the sandbox network's gateway IP, and
-# sandbox bind mounts use host paths). NEXUS_DATA_DIR must be the same path inside and out.
+# Database: By default, NEXUS connects to Supabase Postgres via DATABASE_URL in .env.
+# For offline local development, start the optional local Postgres service with:
+#   docker compose --profile local-db up -d
+#
+# SECURITY WARNING:
+# Mounting /var/run/docker.sock into the server and worker containers is PRIVILEGED.
+# Access to the Docker socket is effectively equivalent to root access on the host.
+# Only run this stack on a dedicated host/VM, and use host-matching paths for
+# NEXUS_DATA_DIR and SANDBOX_BROWSER_WORKER_DIR so sibling sandbox containers mount
+# the right host directories.
+
 services:
+  redis:
+    image: mirror.gcr.io/library/redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional local Postgres for offline development (`docker compose --profile local-db up`).
   postgres:
-    image: postgres:16-alpine
+    image: mirror.gcr.io/library/postgres:16-alpine
+    profiles: ["local-db"]
+    restart: unless-stopped
     environment:
       POSTGRES_USER: nexus
       POSTGRES_PASSWORD: nexus
       POSTGRES_DB: nexus
-    ports: ["127.0.0.1:5432:5432"]
-    volumes: [pgdata:/var/lib/postgresql/data]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nexus"]
-      interval: 5s
-      retries: 10
-
-  redis:
-    image: redis:7-alpine
-    ports: ["127.0.0.1:6379:6379"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      retries: 10
-
-  api:
-    profiles: ["app"]
-    build: { context: ., dockerfile: apps/server/Dockerfile }
-    network_mode: host
-    env_file: .env
-    environment:
-      HOST: 127.0.0.1
-      NEXUS_DATA_DIR: /var/lib/nexus
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /var/lib/nexus:/var/lib/nexus
+      - nexus_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server:
+    image: mirror.gcr.io/library/node:22-bookworm-slim
+    working_dir: /workspace
+    restart: unless-stopped
     depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "4000"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
+      NEXUS_RUN_WORKER: "false"
+      NEXUS_DATA_DIR: "${NEXUS_DATA_DIR:-/workspace/data}"
+      SANDBOX_BROWSER_WORKER_DIR: "${SANDBOX_BROWSER_WORKER_DIR:-/workspace/sandbox/browser-worker}"
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - .:/workspace
+      # PRIVILEGED: required so the server can inspect Docker health and clean up sandboxes.
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["npm", "run", "start", "-w", "@nexus/server"]
+
+  worker:
+    image: mirror.gcr.io/library/node:22-bookworm-slim
+    working_dir: /workspace
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
+      NEXUS_DATA_DIR: "${NEXUS_DATA_DIR:-/workspace/data}"
+      SANDBOX_BROWSER_WORKER_DIR: "${SANDBOX_BROWSER_WORKER_DIR:-/workspace/sandbox/browser-worker}"
+    volumes:
+      - .:/workspace
+      # PRIVILEGED: required so the worker can launch isolated exec and browser sandbox containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["npm", "run", "worker", "-w", "@nexus/server"]
 
   web:
-    profiles: ["app"]
-    build: { context: ., dockerfile: apps/web/Dockerfile }
-    network_mode: host
+    image: mirror.gcr.io/library/node:22-bookworm-slim
+    working_dir: /workspace
+    restart: unless-stopped
+    depends_on:
+      - server
     environment:
-      NEXUS_API_ORIGIN: http://127.0.0.1:4000
-    depends_on: [api]
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      API_URL: "http://server:4000"
+      NEXT_PUBLIC_WS_ORIGIN: "${NEXT_PUBLIC_WS_ORIGIN:-ws://localhost:4000}"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - .:/workspace
+    command: ["npm", "run", "start", "-w", "@nexus/web"]
 
 volumes:
-  pgdata:
+  nexus_pgdata:

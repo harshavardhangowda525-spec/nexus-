@@ -86,7 +86,7 @@ export async function planMission(rt: Runtime, missionId: string, signal?: Abort
   }
   if (!available.length) return failMission(rt, ws, missionId, 'No specialist agents are configured. Assign models in Workforce.');
   const sandboxNotes = [
-    !rt.sandbox.docker || !rt.sandbox.execImage ? 'FORGE has no working sandbox computer right now; do not plan tasks that need run_command.' : '',
+    !rt.sandbox.execImage ? 'FORGE has no working sandbox computer right now; do not plan tasks that need run_command.' : '',
     !rt.browsers || !rt.sandbox.browserImage ? 'SCOUT has no working browser right now; plan research from existing knowledge only.' : '',
   ].filter(Boolean).join('\n');
 
@@ -151,8 +151,7 @@ export async function schedule(rt: Runtime, missionId: string) {
   let completedReport: string | null = null;
   let ws = '';
   await tx(rt.db, async (c) => {
-    // NO KEY UPDATE: serializes schedulers without blocking FK checks from event inserts.
-    const m = (await c.query('select * from missions where id = $1 for no key update', [missionId])).rows[0];
+    const m = (await c.query('select * from missions where id = $1 for update', [missionId])).rows[0];
     if (!m || m.status !== 'running') return;
     ws = m.workspace_id;
     const tasks = (await c.query('select * from tasks where mission_id = $1', [missionId])).rows;
@@ -170,11 +169,12 @@ export async function schedule(rt: Runtime, missionId: string) {
       busy.add(t.agent_id);
       await c.query("update tasks set status = 'queued' where id = $1", [t.id]);
       toEnqueue.push(t.id);
-      queuedEvents.push({ agentId: t.agent_id, taskId: t.id, key: t.key });
+      queuedEvents.push({ agentId: t.agent_id as AgentId, taskId: t.id, key: t.key });
     }
   });
-  // Events are emitted only after commit, never while holding the mission lock.
-  for (const e of queuedEvents) await rt.bus.emit({ workspaceId: ws, missionId, agentId: e.agentId, taskId: e.taskId, type: 'task.status', payload: { key: e.key, status: 'queued' } });
+  for (const e of queuedEvents) {
+    await rt.bus.emit({ workspaceId: ws, missionId, agentId: e.agentId, taskId: e.taskId, type: 'task.status', payload: { key: e.key, status: 'queued' } });
+  }
   for (const id of toEnqueue) await rt.queue.enqueueTask(id);
   if (completedReport !== null) await completeMission(rt, ws, missionId);
 }
@@ -195,13 +195,16 @@ async function completeMission(rt: Runtime, ws: string, missionId: string) {
 }
 
 export async function failMission(rt: Runtime, ws: string, missionId: string, error: string) {
+  console.error(`[nexus] mission ${missionId} failed: ${error}`);
   await setMissionStatus(rt, ws, missionId, 'failed', { error });
+  await rt.bus.emit({ workspaceId: ws, missionId, agentId: 'atlas', type: 'error', payload: { message: error } });
   await setAgentState(rt, { workspaceId: ws, missionId, agentId: 'atlas', state: 'error', label: 'Mission failed', detail: error });
   await releaseSandboxes(rt, missionId, false);
 }
 
 /** Called by the worker when a task fails for good. The mission stops; the CEO can retry the task. */
 export async function failTask(rt: Runtime, taskId: string, error: string) {
+  console.error(`[nexus] task ${taskId} failed: ${error}`);
   const t = (await rt.db.query('update tasks set status = $2, error = $3, finished_at = now() where id = $1 returning *', [taskId, 'failed', error])).rows[0];
   if (!t) return;
   const m = (await rt.db.query('select workspace_id from missions where id = $1', [t.mission_id])).rows[0];

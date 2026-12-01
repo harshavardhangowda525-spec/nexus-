@@ -17,6 +17,16 @@ function AgentRow({ a, creds }: { a: AgentConfigView; creds: CredentialView[] })
   const [maxSteps, setSteps] = useState(a.maxSteps);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const provider = creds.find((c) => c.id === credentialId)?.provider;
+  // Ask the provider which models it has (Ollama's installed models, Groq/OpenAI-compatible catalogs).
+  const [found, setFound] = useState<string[]>([]);
+  useEffect(() => {
+    setFound([]);
+    if (!credentialId) return;
+    let live = true;
+    api<{ models: string[] }>(`/api/credentials/${credentialId}/models`).then((r) => { if (live) setFound(r.models ?? []); }).catch(() => {});
+    return () => { live = false; };
+  }, [credentialId]);
+  const suggestions = Array.from(new Set([...found, ...(provider ? SUGGEST[provider] : [])]));
   const save = async () => {
     setMsg(null);
     try {
@@ -35,8 +45,8 @@ function AgentRow({ a, creds }: { a: AgentConfigView; creds: CredentialView[] })
             {creds.map((c) => <option key={c.id} value={c.id}>{c.label} ({PROVIDER_LABELS[c.provider]})</option>)}
           </select></div>
         <div className="field"><label htmlFor={`m-${a.id}`}>Model</label>
-          <input id={`m-${a.id}`} className="input" list={`ml-${a.id}`} value={model} onChange={(e) => setModel(e.target.value)} placeholder={provider ? (SUGGEST[provider][0] ?? 'model id') : 'choose a connection'} />
-          <datalist id={`ml-${a.id}`}>{(provider ? SUGGEST[provider] : []).map((m) => <option key={m} value={m} />)}</datalist></div>
+          <input id={`m-${a.id}`} className="input" list={`ml-${a.id}`} value={model} onChange={(e) => setModel(e.target.value)} placeholder={provider ? (suggestions[0] ?? 'model id') : 'choose a connection'} />
+          <datalist id={`ml-${a.id}`}>{suggestions.map((m) => <option key={m} value={m} />)}</datalist></div>
         <div className="field"><label htmlFor={`e-${a.id}`}>Effort</label>
           <select id={`e-${a.id}`} className="input" value={effort} onChange={(e) => setEffort(e.target.value)} disabled={provider !== 'anthropic'} title={provider !== 'anthropic' ? 'Effort applies to Anthropic models' : ''}>
             <option value="">Default</option>{['low', 'medium', 'high', 'xhigh', 'max'].map((x) => <option key={x}>{x}</option>)}

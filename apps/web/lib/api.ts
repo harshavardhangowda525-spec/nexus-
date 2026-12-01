@@ -21,6 +21,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 export function wsUrl() {
   const explicit = process.env.NEXT_PUBLIC_WS_URL;
   if (explicit) return explicit;
+  const origin = process.env.NEXT_PUBLIC_WS_ORIGIN;
+  if (origin) return `${origin.replace(/\/+$/, '')}/api/ws`;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const port = process.env.NEXT_PUBLIC_API_PORT || '4000';
   // In production put the API behind the same origin and set NEXT_PUBLIC_WS_URL.

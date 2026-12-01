@@ -1,5 +1,5 @@
 /** @type {import('next').NextConfig} */
-const API = process.env.NEXUS_API_ORIGIN || 'http://127.0.0.1:4000';
+const API = (process.env.API_URL || process.env.NEXUS_API_ORIGIN || 'http://127.0.0.1:4000').replace(/\/+$/, '');
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@nexus/shared'],
