@@ -1,0 +1,55 @@
+# Local infrastructure for NEXUS.
+#   docker compose up -d                 -> Postgres + Redis for `npm run dev`
+#   docker compose --profile app up -d   -> also runs the API/worker and web app in containers
+#
+# The API controls Docker to create agent computers, so in the "app" profile it gets the
+# host's Docker socket (root-equivalent access: run it only on a machine you control) and
+# host networking (the egress gateway must listen on the sandbox network's gateway IP, and
+# sandbox bind mounts use host paths). NEXUS_DATA_DIR must be the same path inside and out.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD: nexus
+      POSTGRES_DB: nexus
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    profiles: ["app"]
+    build: { context: ., dockerfile: apps/server/Dockerfile }
+    network_mode: host
+    env_file: .env
+    environment:
+      HOST: 127.0.0.1
+      NEXUS_DATA_DIR: /var/lib/nexus
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/nexus:/var/lib/nexus
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  web:
+    profiles: ["app"]
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    network_mode: host
+    environment:
+      NEXUS_API_ORIGIN: http://127.0.0.1:4000
+    depends_on: [api]
+
+volumes:
+  pgdata:

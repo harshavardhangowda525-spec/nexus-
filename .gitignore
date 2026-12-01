@@ -9,3 +9,5 @@ data/
 test-results/
 playwright-report/
 apps/web/next-env.d.ts
+dump.rdb
+*.tsbuildinfo

@@ -3,8 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "description": "NEXUS: an autonomous AI workforce in a live 3D office",
-  "workspaces": ["packages/*", "apps/*"],
-  "engines": { "node": ">=22" },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev -w @nexus/server\" \"npm run dev -w @nexus/web\"",
     "migrate": "npm run migrate -w @nexus/server",
